@@ -1299,10 +1299,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Attach (or detach) event deposits, and re-derive the day's event
         tips from them.
 
-        Event tips = whatever rode on the event's own tickets + every attached
-        deposit. Recomputed here rather than typed, so the number can always
-        be traced back to the lines that made it. A deposit already attached
-        to another day is refused: that money would otherwise be paid twice.
+        Event tips = the attached DEPOSITS and nothing else (owner
+        2026-10-01). Recomputed here rather than typed, so the number can
+        always be traced back to the lines that made it. A deposit already
+        attached to another day is refused: that money would otherwise be
+        paid twice.
         """
         if venue["tip_model"] != "POOL_HOURS":
             raise HTTPException(422, "event deposits are a Tavern Law concept")
@@ -1330,8 +1331,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         sq = json.loads(row["square_json"])
         attached = [ledger[did] for did in wanted]
-        total = (sq.get("raw", {}).get("event_ticket_tips_cents") or 0) \
-            + sum(dep["gross_cents"] for dep in attached)
+        # Deposits ONLY, matching what the pull itself writes. A card tip left
+        # on the event's own ticket is an ordinary tip for the night's floor
+        # and the pull leaves it in credit tips (owner 2026-10-01); adding it
+        # back here paid it TWICE — once to the floor through credit tips,
+        # once to the event through this line. 10/30 had a $100 ticket tip, so
+        # ticking the $569.24 deposit filled Event tips with $669.24.
+        total = sum(dep["gross_cents"] for dep in attached)
         inputs = json.loads(row["inputs_json"])
         before = inputs.get("event_tips_cents", 0)
         inputs["event_deposit_ids"] = wanted

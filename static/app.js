@@ -810,7 +810,9 @@ async function renderDay(dateArg) {
     if (ev.ticket_tips_cents) {
       p.append(el("div", { class: "note" },
         `${fmt(ev.ticket_tips_cents)} of tips and gratuity rode on the event's `
-        + "own tickets and is already in Event tips."));
+        + "own tickets. That is ordinary tip money for the night's floor, so "
+        + "it sits in Credit tips and auto-gratuity — NOT in Event tips, "
+        + "which is the deposit alone."));
     }
     if (ev.other_lines?.length) {
       const list = el("div", { class: "heldout" },

@@ -672,6 +672,42 @@ class TestEventPullTavernLaw:
         assert r.json()["inputs"]["event_tips_cents"] == 56924   # deposit only
         assert r.json()["inputs"]["event_deposit_ids"] == ["ODEP:d1"]
 
+    def test_attaching_a_deposit_never_re_adds_the_ticket_tip(self, client, fake, roster):
+        """The pull leaves a card tip left on the event's own ticket in credit
+        tips (owner 2026-10-01). Attaching a deposit used to add it to event
+        tips as well, paying it twice — once to the floor, once to the event.
+        10/30 had a $100 ticket tip, so ticking the $569.24 deposit filled
+        Event tips with $669.24."""
+        self._seed_event_catalog(fake)
+        self._map(client)
+        self._pull_deposit_day(client, fake)
+
+        # an event night whose own ticket carries a $100 CARD tip
+        fake.orders = [
+            {"id": "OEVT", "created_at": "2026-07-18T02:00:00Z",
+             "line_items": [{"uid": "e1", "catalog_object_id": "VAR_EVFOOD",
+                             "gross_sales_money": money(44000)}]},
+        ]
+        fake.payments = [
+            {"id": "PEVT", "order_id": "OEVT", "status": "COMPLETED",
+             "card_details": {}, "tip_money": money(10000),
+             "total_money": money(54000)},
+        ]
+        fake.timecards = []
+        client.post(f"/api/days/{self.EV_DAY}/pull")
+        # a re-pull carries any deposit already attached, so start from none
+        bare = client.put(f"/api/days/{self.EV_DAY}/event-deposits",
+                          json={"deposit_ids": []}).json()["inputs"]
+        assert bare["credit_tips_cents"] == 10000   # the floor's, where it stays
+        assert bare["event_tips_cents"] == 0        # nothing attached
+
+        r = client.put(f"/api/days/{self.EV_DAY}/event-deposits",
+                       json={"deposit_ids": ["ODEP:d1"]})
+        assert r.status_code == 200, r.text
+        inp = r.json()["inputs"]
+        assert inp["event_tips_cents"] == 56924       # the deposit ALONE
+        assert inp["credit_tips_cents"] == 10000      # still the floor's, once
+
     def test_the_listing_names_the_days_it_could_not_see(self, client, fake, roster):
         """A deposit rung on a day nobody pulled is invisible here, and a
         list with rows in it reads as complete. Tavern Law pulled through
