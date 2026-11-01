@@ -1285,8 +1285,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             note = (dep.get("note") or "")
             dep["suggested"] = (dep["attached_to"] is None
                                 and any(m in note for m in marks))
+        # Everything the ledger could NOT have seen. A deposit rung on a day
+        # nobody pulled is invisible here, and an eight-row list gives no hint
+        # that a ninth is missing.
         return {"date": d.isoformat(), "lookback_days": look,
-                "deposits": ledger}
+                "deposits": ledger,
+                "unpulled_dates": sync.unpulled_dates(
+                    conn, venue["id"], d - timedelta(days=look), d)}
 
     @app.put("/api/days/{date_str}/event-deposits")
     def set_event_deposits(date_str: str, body: EventDepositsBody, user: User,

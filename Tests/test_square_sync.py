@@ -672,6 +672,26 @@ class TestEventPullTavernLaw:
         assert r.json()["inputs"]["event_tips_cents"] == 56924   # deposit only
         assert r.json()["inputs"]["event_deposit_ids"] == ["ODEP:d1"]
 
+    def test_the_listing_names_the_days_it_could_not_see(self, client, fake, roster):
+        """A deposit rung on a day nobody pulled is invisible here, and a
+        list with rows in it reads as complete. Tavern Law pulled through
+        10/18, jumped to 10/31, and the two deposits rung on 10/19 for that
+        night were never offered — out of a list of eight that looked whole."""
+        self._seed_event_catalog(fake)
+        self._map(client)
+        self._pull_deposit_day(client, fake)
+        self._pull_event_day(client, fake)
+
+        listing = client.get(f"/api/days/{self.EV_DAY}/event-deposits").json()
+        assert listing["deposits"]                    # the list is NOT empty
+        gaps = set(listing["unpulled_dates"])
+        # the days we did pull are not reported as gaps...
+        assert self.DEP_DAY not in gaps and self.EV_DAY not in gaps
+        # ...and a day nobody has pulled is named, so the manager can go and
+        # pull it instead of trusting a list that quietly omits it
+        assert "2026-07-16" in gaps
+        assert all(g <= self.EV_DAY for g in gaps)    # never looks past the night
+
     def test_a_deposit_cannot_be_paid_to_two_events(self, client, fake, roster):
         self._seed_event_catalog(fake)
         self._map(client)
@@ -1090,3 +1110,41 @@ class TestVenueTimezone:
         client.put("/api/venue/timezone", json={"timezone": "America/Los_Angeles"})
         assert west != east
         assert west.endswith("-07:00") and east.endswith("-04:00")
+
+
+class TestUnpulledDates:
+    """`deposit_ledger` can only report what a pull stored, so the gap in what
+    was pulled is itself a reportable fact."""
+
+    def _db(self, pulled):
+        conn = sqlite3_mod.connect(":memory:")
+        conn.row_factory = sqlite3_mod.Row
+        conn.execute("CREATE TABLE day (venue_id INT, date TEXT, square_json TEXT)")
+        for d, sq in pulled:
+            conn.execute("INSERT INTO day VALUES (1, ?, ?)", (d, sq))
+        return conn
+
+    def test_nothing_missing_when_every_day_was_pulled(self, env):
+        from app import sync
+
+        conn = self._db([("2026-10-18", "{}"), ("2026-10-19", "{}"),
+                         ("2026-10-20", "{}")])
+        assert sync.unpulled_dates(conn, 1, date(2026, 10, 18),
+                                   date(2026, 10, 20)) == []
+
+    def test_the_gap_is_named(self, env):
+        from app import sync
+
+        conn = self._db([("2026-10-18", "{}"), ("2026-10-21", "{}")])
+        assert sync.unpulled_dates(conn, 1, date(2026, 10, 18),
+                                   date(2026, 10, 21)) == ["2026-10-19",
+                                                           "2026-10-20"]
+
+    def test_a_day_row_with_no_pull_behind_it_is_still_a_gap(self, env):
+        from app import sync
+
+        # a hand-entered draft has a row but no Square data, so it has never
+        # been searched for deposits
+        conn = self._db([("2026-10-19", None)])
+        assert sync.unpulled_dates(conn, 1, date(2026, 10, 19),
+                                   date(2026, 10, 19)) == ["2026-10-19"]

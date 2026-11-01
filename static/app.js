@@ -830,10 +830,24 @@ async function renderDay(dateArg) {
       const attached = new Set(inputs.event_deposit_ids || []);
       const rows = res.deposits.filter(
         (d) => attached.has(d.deposit_id) || d.attached_to === null);
+      /* Say what this list could not see. It is built from what the daily
+         pull stored, so a deposit rung on a day nobody pulled is absent with
+         nothing to show for it — and a list with rows in it reads as
+         complete. This warning belongs above a full list as much as an empty
+         one: Tavern Law's 10/19 deposits were missing from a list of eight. */
+      const gaps = res.unpulled_dates || [];
+      if (gaps.length) {
+        const shown = gaps.slice(0, 8).join(", ");
+        depWrap.append(el("div", { class: "flag" },
+          `${gaps.length} day${gaps.length > 1 ? "s" : ""} in the last `
+          + `${res.lookback_days} were never pulled from Square, so a deposit `
+          + `rung on ${gaps.length > 1 ? "one of them" : "it"} cannot appear `
+          + `below: ${shown}${gaps.length > 8 ? `, +${gaps.length - 8} more` : ""}. `
+          + "Pull those days, then come back."));
+      }
       if (!rows.length) {
         depWrap.append(el("div", { class: "note" },
-          `No unattached deposit in the last ${res.lookback_days} days. Days that `
-          + "were never pulled from Square cannot show theirs."));
+          `No unattached deposit in the last ${res.lookback_days} days.`));
         return;
       }
       rows.sort((a, b) => (b.suggested - a.suggested) || b.rung_on.localeCompare(a.rung_on));

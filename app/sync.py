@@ -253,6 +253,29 @@ def deposit_ledger(conn: sqlite3.Connection, venue_id: int,
             for did, d in sorted(found.items(), key=lambda kv: kv[1]["rung_on"])]
 
 
+def unpulled_dates(conn: sqlite3.Connection, venue_id: int,
+                   since: date, until: date) -> list[str]:
+    """Days in [since, until] this venue has never pulled from Square.
+
+    `deposit_ledger` reads deposits back from what the daily pull stored, so a
+    day never pulled contributes none — and a list with rows in it looks
+    complete whether or not anything is missing. Tavern Law pulled through
+    10/18, jumped to 10/31, and the two deposits rung on 10/19 for that night
+    simply were not offered. The gap has to be stated, not inferred.
+    """
+    have = {r["date"] for r in conn.execute(
+        "SELECT date FROM day WHERE venue_id = ? AND date BETWEEN ? AND ?"
+        " AND square_json IS NOT NULL",
+        (venue_id, since.isoformat(), until.isoformat()),
+    ).fetchall()}
+    out, d = [], since
+    while d <= until:
+        if d.isoformat() not in have:
+            out.append(d.isoformat())
+        d += timedelta(days=1)
+    return out
+
+
 def attached_deposits(conn: sqlite3.Connection, venue_id: int,
                       business_day: date) -> list[dict]:
     """The deposits attached to one day, resolved to amounts."""
