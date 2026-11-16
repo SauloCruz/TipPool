@@ -745,6 +745,42 @@ class TestHoursOnTheClock:
         assert t["paid_hours"] == 7.98          # labor: clipped at midnight
         assert t["hours_unknown_dates"] == []
 
+    def test_a_shift_crossing_into_the_period_is_counted(self, client, poq, staff):
+        """The mirror of the test above, and the one that was missing: a
+        shift starting the evening BEFORE the period and ending after
+        midnight puts its tail on the period's FIRST day. It is stored on the
+        previous day's row, so the period has to load that row — which the
+        week lookback does not when the period begins on the workweek's first
+        day. Poquitos weeks start Sunday and 2026-11-01 was a Sunday, so
+        2.67 h vanished across six people and Cleto Rojas reported 70.83 h
+        against the point-of-sale's 71.17 (2026-11-16). 2026-02-01 is a
+        Sunday too, and no other test touches February."""
+        fake = client.app.state.square_client_factory()
+        fake.payments, fake.orders = [], []
+
+        def pull(day, start_at, end_at):
+            fake.timecards = [
+                {"team_member_id": "TM_BEN", "wage": {"title": "Bartender"},
+                 "start_at": start_at, "end_at": end_at,
+                 "declared_cash_tip_money": money(0)},
+            ]
+            assert client.post(f"/api/days/{day}/pull",
+                               headers=poq["h"]).status_code == 200
+
+        pull("2026-01-31", "2026-01-31T16:00:00-08:00", "2026-02-01T00:20:00-08:00")
+        pull("2026-02-01", "2026-02-01T16:00:00-08:00", "2026-02-01T20:00:00-08:00")
+
+        body = client.get("/api/periods/2026-02-01", headers=poq["h"]).json()
+        t = body["totals"]
+        assert t["hours_unknown_dates"] == []
+        # 4.00 h worked on 02/01 itself, plus the 0.33 h tail of the 01/31 shift
+        assert t["paid_hours"] == 4.33, "the tail from the previous day is period hours"
+        ben = next(e for e in body["payroll"] if e["name"] == "Ben")
+        assert ben["regular_hours"] == 4.33
+        # the previous period keeps the rest of that shift and no more
+        prev = client.get("/api/periods/2026-01-16", headers=poq["h"]).json()
+        assert prev["totals"]["paid_hours"] == 8.0
+
     def test_reports_show_both_figures(self):
         app_js = (__import__("pathlib").Path(__file__).parent.parent
                   / "static" / "app.js").read_text()

@@ -2042,6 +2042,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # back to the first day of the week containing `start`
         lookback = start - timedelta(days=(start.weekday() - week_start) % 7)
+        # ...and never later than the day BEFORE `start`. A shift that begins
+        # the evening before the period and ends after midnight puts its tail
+        # on the period's first day, but it is stored on the previous day's
+        # row, so not loading that row drops those hours. The week lookback
+        # usually covers it — except when the period starts on the first day
+        # of the workweek, where it equals `start` and covers nothing. Found
+        # 2026-11-16: Poquitos 11/01 was a Sunday and the workweek starts
+        # Sunday, so 2.67 h vanished across six people and Cleto Rojas read
+        # 70.83 h against the point-of-sale's 71.17.
+        lookback = min(lookback, start - timedelta(days=1))
         rows = conn.execute(
             "SELECT date, square_json FROM day"
             " WHERE venue_id = ? AND date BETWEEN ? AND ? ORDER BY date",
