@@ -3567,7 +3567,9 @@ async function renderSettings() {
   syncCatBtn.addEventListener("click", async () => {
     try {
       const out = await api("/api/square/sync-catalog", { method: "POST" });
-      toast(`${out.total} categories, ${out.unmapped} unmapped`);
+      // menu sections are dropped on sight; say so, or the count appears to fall
+      toast(`${out.total} categories, ${out.unmapped} unmapped`
+            + (out.removed ? `, ${out.removed} POS menu section(s) dropped` : ""));
       route();
     } catch (e) { toast(e.message, true); }
   });

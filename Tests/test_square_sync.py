@@ -265,6 +265,61 @@ class TestMappingEndpoints:
         assert s["category_map"]["CAT_FOOD"]["name"] == "Kitchen (renamed)"
         assert s["category_map"]["CAT_WINE"]["group"] is None
 
+    def test_menu_categories_are_never_mapped(self, client, fake, roster):
+        """Square's POS menu sections are not reporting categories.
+
+        An item reports under a REGULAR_CATEGORY; a MENU_CATEGORY only says
+        where it sits on the POS screen (Dinner > Liquor > Gin). Poquitos has
+        more menu sections than real categories, and mapping them put a
+        second "Gin" and a "Soup" on the Setup screen that no sale could ever
+        reach — one of them tagged FOOD, which read as a live bug.
+        """
+        # ids unique to this test: the client is module-scoped, so a name
+        # another test already synced would come back added == 0
+        fake.categories = [
+            {"id": "CAT_SODA", "category_data": {
+                "name": "Soft Drinks", "category_type": "REGULAR_CATEGORY"}},
+            {"id": "MENU_GIN", "category_data": {
+                "name": "Gin", "category_type": "MENU_CATEGORY"}},
+        ]
+        out = client.post("/api/square/sync-catalog").json()
+        assert out["added"] == 1          # the real category only
+        cmap = client.get("/api/settings").json()["category_map"]
+        assert "MENU_GIN" not in cmap
+        assert cmap["CAT_SODA"]["group"] is None
+
+    def test_menu_categories_already_mapped_are_removed(self, client, fake, roster):
+        """A map built before the filter carries the junk; the sync clears it
+        rather than leaving phantom rows on the Setup screen forever."""
+        client.put("/api/settings", json={"category_map": {
+            "CAT_FOOD": {"name": "Kitchen", "group": "FOOD"},
+            "MENU_SOUP": {"name": "Soup", "group": "ALCOHOL"},
+        }})
+        fake.categories = [
+            {"id": "CAT_FOOD", "category_data": {
+                "name": "Kitchen", "category_type": "REGULAR_CATEGORY"}},
+            {"id": "MENU_SOUP", "category_data": {
+                "name": "Soup", "category_type": "MENU_CATEGORY"}},
+        ]
+        out = client.post("/api/square/sync-catalog").json()
+        assert out["removed"] == 1 and out["added"] == 0
+        cmap = client.get("/api/settings").json()["category_map"]
+        assert "MENU_SOUP" not in cmap
+        assert cmap["CAT_FOOD"]["group"] == "FOOD"   # untouched
+
+    def test_a_category_deleted_in_square_is_left_alone(self, client, fake, roster):
+        """Absent from the pull is not the same as a menu section. A category
+        deleted in Square matches no item either way, and silently dropping
+        mappings nobody asked to drop is a cleanup, not a filter."""
+        client.put("/api/settings", json={"category_map": {
+            "CAT_GONE": {"name": "Old", "group": "FOOD"}}})
+        fake.categories = [
+            {"id": "CAT_WINE", "category_data": {
+                "name": "Wine", "category_type": "REGULAR_CATEGORY"}}]
+        out = client.post("/api/square/sync-catalog").json()
+        assert out["removed"] == 0
+        assert "CAT_GONE" in client.get("/api/settings").json()["category_map"]
+
     def test_sync_team_reports_unlinked(self, client, fake, roster):
         fake.team = [
             {"id": "TM_BREE", "given_name": "Bree", "family_name": "B"},

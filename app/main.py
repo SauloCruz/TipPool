@@ -1859,10 +1859,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             categories = client.list_categories()
         except SquareError as exc:
             raise HTTPException(502, str(exc))
+        # Square returns TWO kinds of category and only one of them can ever
+        # classify a sale. A REGULAR_CATEGORY is what an item reports under
+        # (`reporting_category`), which is the whole point of this map. A
+        # MENU_CATEGORY is a Square for Restaurants menu section — Dinner >
+        # Liquor > Gin — and decides how items are laid out on the POS, never
+        # how they report. Poquitos has 49 of them against 41 real categories
+        # (owner 2026-12-04: "the menu categories are how items are shown in
+        # the POS"), so pulling both filled the Setup screen with phantom
+        # entries no sale could reach: a second "Gin" mapped FOOD and a
+        # "Soup" mapped ALCOHOL looked like live mis-mappings for an hour
+        # before the item counts showed neither classifies anything.
+        # Menu categories already in a map are REMOVED, not just skipped.
+        # An id in neither list is a category deleted in Square; it is left
+        # alone, because dropping it would not be a filter but a cleanup, and
+        # a stale entry matches nothing anyway.
+        menu_ids = {
+            c["id"] for c in categories
+            if (c.get("category_data") or {}).get("category_type") == "MENU_CATEGORY"
+        }
         cmap = settings_store.get_setting(conn, venue["id"], "category_map")
+        removed = 0
+        for cid in menu_ids & set(cmap):
+            del cmap[cid]
+            removed += 1
         added = 0
         for cat in categories:
             cid = cat["id"]
+            if cid in menu_ids:
+                continue
             name = cat.get("category_data", {}).get("name", cid)
             if cid in cmap:
                 cmap[cid]["name"] = name  # refresh display name, keep group
@@ -1872,7 +1897,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings_store.put_setting(conn, venue["id"], "category_map", cmap, admin["id"])
         conn.commit()
         unmapped = sum(1 for e in cmap.values() if e["group"] is None)
-        return {"total": len(cmap), "added": added, "unmapped": unmapped}
+        return {"total": len(cmap), "added": added, "removed": removed,
+                "unmapped": unmapped}
 
     @app.post("/api/square/sync-team")
     def sync_team(admin: Admin, conn: DB, venue: Venue):
