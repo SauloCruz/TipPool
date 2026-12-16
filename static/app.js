@@ -197,14 +197,19 @@ const ISSUE_TEXT = {
   pick_event_bartender: (d) =>
     `More than one bartender was on during the event (${d.join(", ")}). Pick the one who worked it under Private event — the app will not guess.`,
   event_house_charge: (d) =>
-    `Held out of the event pool, as policy says: ${d.join(", ")}. That is the house's charge — the administrative fee belongs to the manager who organised the event, not the staff pool. Nothing to do.`,
+    `Kept out of the pool (house fee): ${d.join(", ")}.`,
   event_non_gratuity_charge: (d) =>
     `The event ticket carries ${d.length > 1 ? "charges" : "a charge"} that ${d.length > 1 ? "are" : "is"} not gratuity (${d.join(", ")}). Held OUT of the event pool — the 3% administrative fee is the organising manager's and never touches staff. Check it is not a staff charge under an unexpected name.`,
   event_from_charges: (d) =>
-    `Event found from its charges, not the Event Host logon: ticket${d.length > 1 ? "s" : ""} ${d.join(", ")} carr${d.length > 1 ? "y" : "ies"} an event service charge or admin fee and someone clocked in on an event job, so ${d.length > 1 ? "they are" : "it is"} the event pool. Its time window is the event servers' shifts. Ring events under Event Host and this note goes away.`,
+    `Event found on ticket${d.length > 1 ? "s" : ""} ${d.join(", ")} by its event charges (not rung under Event Host).`,
   no_event_bartender: () =>
     "An event ran but no bartender's shift overlapped it — check the event times if a bartender should share the event pool.",
 };
+
+/* Issue codes that only report what the pull did. They need no decision, so
+   they render as quiet grey lines rather than yellow boxes — yellow is kept
+   for things the manager has to look at (owner 2026-12-15). */
+const INFO_ISSUES = new Set(["event_from_charges", "event_house_charge"]);
 
 /* POINTS_HOURS day flags. Each one asks the manager for a decision — none of
    them means the arithmetic is wrong — so the day screen spells them out and
@@ -2087,8 +2092,10 @@ async function renderDayPoq(dateArg) {
   function refreshAll() {
     issuesBox.textContent = "";
     for (const issue of (sq?.issues || [])) {
+      const info = INFO_ISSUES.has(issue.code) && issue.severity !== "blocking";
       issuesBox.append(el("div",
-        { class: `flag ${issue.severity === "blocking" ? "bad" : ""}` },
+        info ? { class: "hint", style: "margin:2px 2px 6px" }
+             : { class: `flag ${issue.severity === "blocking" ? "bad" : ""}` },
         (ISSUE_TEXT[issue.code] || (() => issue.code))(issue.detail)));
     }
     const t = computed?.totals || {};
@@ -2113,17 +2120,17 @@ async function renderDayPoq(dateArg) {
     eventBox.textContent = "";
     if (computed?.event) {
       const e = computed.event;
-      const groups = Object.entries(e.support_group_cents || {})
-        .map(([g, c]) => `${g.toLowerCase()} ${fmt(c)}`
-          + (e.support_covered_by?.[g]
-             ? ` (no ${g.toLowerCase()} on — paid to ${e.support_covered_by[g].toLowerCase()}s)` : ""))
-        .join(" · ");
-      const feeNote = e.card_fee_cents
-        ? ` (${fmt(e.gross_cents)} less ${fmt(e.card_fee_cents)} card fee)` : "";
-      eventBox.append(el("div", { class: "flag" },
-        `Event pool ${fmt(e.pool_cents)}${feeNote} — FOH ${fmt(e.foh_portion_cents)}, `
-        + `kitchen ${fmt(e.boh_portion_cents)}. Support tip-outs: ${groups}. `
-        + `Event service staff share ${fmt(e.service_pool_cents)}.`));
+      const support = Object.values(e.support_group_cents || {})
+        .reduce((a, c) => a + c, 0);
+      const covered = Object.keys(e.support_covered_by || {})
+        .map((g) => g.toLowerCase());
+      const feeNote = e.card_fee_cents ? ` after ${fmt(e.card_fee_cents)} card fee` : "";
+      // A plain breakdown, not a warning: it explains the event table below.
+      eventBox.append(el("div", { class: "hint", style: "margin:2px 2px 8px" },
+        `Event pool ${fmt(e.pool_cents)}${feeNote}: event staff ${fmt(e.service_pool_cents)} · `
+        + `support ${fmt(support)}`
+        + (covered.length ? ` (bussers covered ${covered.join(" and ")})` : "")
+        + ` · kitchen ${fmt(e.boh_portion_cents)}.`));
     }
 
     tableBox.textContent = "";
