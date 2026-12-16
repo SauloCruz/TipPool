@@ -174,7 +174,9 @@ class TestEventPool:
         # event server is OUT of the daily pool but paid from the event
         assert rows["Ana"]["tips_cents"] == 0 and rows["Ana"]["event_cents"] > 0
         # busser is in BOTH
-        assert rows["Dee"]["tips_cents"] > 0 and rows["Dee"]["event_cents"] == 4800
+        # busser is in BOTH; with no runner on, they also take the expo 3%
+        assert rows["Dee"]["tips_cents"] > 0 and rows["Dee"]["event_cents"] == 9600
+        assert ev["support_covered_by"] == {"EXPO": "BUSSER"}
 
     def test_no_event_money_means_no_event_block(self, client, poq, staff):
         out = client.put(f"/api/days/{DAY}", headers=poq["h"], json={

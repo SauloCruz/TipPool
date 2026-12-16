@@ -219,7 +219,7 @@ const POQ_FLAG_TEXT = {
   event_no_busser_worked:
     "No busser worked: their 3% of the event's FOH portion stayed with the event's own staff.",
   event_no_expo_worked:
-    "No expo or food runner worked: their 3% of the event's FOH portion stayed with the event's own staff.",
+    "No expo, food runner or busser worked: the expo 3% of the event's FOH portion stayed with the event's own staff.",
   event_no_host_worked:
     "No host worked: their 3% of the event's FOH portion stayed with the event's own staff.",
   event_no_event_service_staff:
@@ -2098,7 +2098,10 @@ async function renderDayPoq(dateArg) {
     if (computed?.event) {
       const e = computed.event;
       const groups = Object.entries(e.support_group_cents || {})
-        .map(([g, c]) => `${g.toLowerCase()} ${fmt(c)}`).join(" · ");
+        .map(([g, c]) => `${g.toLowerCase()} ${fmt(c)}`
+          + (e.support_covered_by?.[g]
+             ? ` (no ${g.toLowerCase()} on — paid to ${e.support_covered_by[g].toLowerCase()}s)` : ""))
+        .join(" · ");
       const feeNote = e.card_fee_cents
         ? ` (${fmt(e.gross_cents)} less ${fmt(e.card_fee_cents)} card fee)` : "";
       eventBox.append(el("div", { class: "flag" },

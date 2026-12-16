@@ -30,6 +30,7 @@ from .labor_hours import (LaborHours, period_labor, split_at_midnight,
                           weekly_overtime, weekly_overtime_by_employee)
 from .points_hours import (
     DEFAULT_MANAGER_POOL_ROLES,
+    DEFAULT_SUPPORT_COVER,
     DEFAULT_SUPPORT_GROUPS,
     DEFAULT_SUPPORT_TIPOUT_PCT,
     EventResult,
@@ -70,6 +71,7 @@ __all__ = [
     "Payment",
     "net_credit_tip_cents",
     "DEFAULT_MANAGER_POOL_ROLES",
+    "DEFAULT_SUPPORT_COVER",
     "DEFAULT_SUPPORT_GROUPS",
     "DEFAULT_SUPPORT_TIPOUT_PCT",
     "EventResult",

@@ -586,6 +586,7 @@ def compute_poq_outputs(inputs: dict, employees: dict[int, dict],
             "boh_portion_cents": event.boh_portion_cents,
             "service_pool_cents": event.service_pool_cents,
             "support_group_cents": event.support_group_cents,
+            "support_covered_by": event.support_covered_by,
             "support_pct": str(support_pct),
         }
         out["flags"].update({f"event_{k}": v for k, v in event.flags.items()})

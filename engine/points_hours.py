@@ -98,6 +98,14 @@ DEFAULT_SUPPORT_GROUPS = {
     "EXPO": ("EXPEDITOR", "FOOD_RUNNER"),   # policy pairs "expo/food runner"
     "HOST": ("HOST",),
 }
+# When nobody worked a support group's roles that day, its share goes to the
+# roles named here instead, if any of them worked. Owner 2026-12-15: bussers
+# cover expo/food-running on nights without a runner, so they take that 3%
+# too. Only when the cover roles are also empty does the share stay with the
+# event's service staff (and the event is flagged, as before).
+DEFAULT_SUPPORT_COVER = {
+    "EXPO": ("BUSSER",),
+}
 
 # A pool-excluded person (manager) may still earn on a shift worked in one of
 # these roles. Poquitos policy: "Bar Managers may be included in the tip pool
@@ -349,6 +357,8 @@ class EventResult:
     support_payout_cents: dict[str, int] = field(default_factory=dict)
     boh_payout_cents: dict[str, int] = field(default_factory=dict)
     support_group_cents: dict[str, int] = field(default_factory=dict)
+    # group -> group whose roles were paid its share instead (see SUPPORT_COVER)
+    support_covered_by: dict[str, str] = field(default_factory=dict)
     flags: dict[str, bool] = field(default_factory=dict)
 
 
@@ -362,6 +372,7 @@ def compute_event_points_hours(
     foh_pct=DEFAULT_POQ_FOH_PCT,
     support_pct=DEFAULT_SUPPORT_TIPOUT_PCT,
     support_groups: Mapping[str, Iterable[str]] | None = None,
+    support_cover: Mapping[str, Iterable[str]] | None = None,
     card_fee_pct=DEFAULT_CARD_FEE_PCT,
     card_pool=None,
 ) -> EventResult:
@@ -387,6 +398,9 @@ def compute_event_points_hours(
     role_side = dict(role_side or DEFAULT_ROLE_SIDE)
     support_groups = {k: tuple(v) for k, v in
                       (support_groups or DEFAULT_SUPPORT_GROUPS).items()}
+    support_cover = {k: tuple(v) for k, v in
+                     (DEFAULT_SUPPORT_COVER if support_cover is None
+                      else support_cover).items()}
     shifts = [s for s in shifts]
 
     unknown = sorted({s.role for s in shifts
@@ -417,16 +431,28 @@ def compute_event_points_hours(
 
     support_payout: dict[str, int] = {}
     group_cents: dict[str, int] = {}
+    covered_by: dict[str, str] = {}
     flags = {}
-    for group, roles in sorted(support_groups.items()):
-        share = int((foh_cents * sup_pct + Fraction(1, 2)).__floor__())
+
+    def worked(roles) -> dict[str, Fraction]:
         # everyone who worked one of these roles TODAY, by hours (every role in
         # a group carries the same point value, so hours and points agree)
-        weights: dict[str, Fraction] = {}
+        w: dict[str, Fraction] = {}
         for s in shifts:
             if s.role in roles:
-                weights[s.employee] = weights.get(s.employee, Fraction(0)) + _as_fraction(s.hours)
-        weights = {n: w for n, w in weights.items() if w > 0}
+                w[s.employee] = w.get(s.employee, Fraction(0)) + _as_fraction(s.hours)
+        return {n: v for n, v in w.items() if v > 0}
+
+    for group, roles in sorted(support_groups.items()):
+        share = int((foh_cents * sup_pct + Fraction(1, 2)).__floor__())
+        weights = worked(roles)
+        if not weights and group in support_cover:
+            weights = worked(support_cover[group])
+            if weights:
+                covered_by[group] = next(
+                    (g for g, r in support_groups.items()
+                     if set(r) == set(support_cover[group])),
+                    "/".join(support_cover[group]))
         group_cents[group] = share
         if not weights:
             # nobody in that role worked: zeroing the group leaves the share
@@ -500,5 +526,6 @@ def compute_event_points_hours(
         support_payout_cents=support_payout,
         boh_payout_cents=boh_payout,
         support_group_cents=group_cents,
+        support_covered_by=covered_by,
         flags=flags,
     )
