@@ -267,8 +267,8 @@ class TestEventStructure:
             Shift("EvSrv", "EVENT_SERVER", 5),
             Shift("Bus1", "BUSSER", 6), Shift("Bus2", "BUSSER", 6)])
         # one 48.00 busser slice + the 48.00 expo slice they cover (no runner on)
-        assert out.support_payout_cents["Bus1"] == 4800
-        assert out.support_payout_cents["Bus2"] == 4800
+        assert out.support_payout_cents["Bus1"] == 7200
+        assert out.support_payout_cents["Bus2"] == 7200
         assert out.support_group_cents["BUSSER"] == 4800
 
     def test_expo_and_food_runner_share_one_slice(self):
@@ -339,8 +339,8 @@ class TestEventVsDailyPool:
         event = compute_event_points_hours(service_charge=2000, shifts=[
             Shift("EvSrv", "EVENT_SERVER", 5),
             Shift("EarlyBus", "BUSSER", 8)])   # day shift, no event work
-        # busser slice + the expo slice (no runner that day), 48.00 each
-        assert event.support_payout_cents["EarlyBus"] == 9600
+        # busser slice + the expo and host slices they cover, 48.00 each
+        assert event.support_payout_cents["EarlyBus"] == 14400
 
 
 class TestEventEdgeCases:
@@ -362,19 +362,20 @@ class TestEventEdgeCases:
             Shift("Bus1", "BUSSER", 6), Shift("Bus2", "BUSSER", 2),
             Shift("Cook", "LINE_COOK", 6)])
         assert out.support_group_cents["EXPO"] == 4800
-        assert out.support_covered_by == {"EXPO": "BUSSER"}
+        assert out.support_covered_by == {"EXPO": "BUSSER", "HOST": "BUSSER"}
         assert "no_expo_worked" not in out.flags
         # both slices (2 x 48.00) shared by busser hours, 6:2
-        assert out.support_payout_cents == {"Bus1": 7200, "Bus2": 2400}
-        assert out.service_pool_cents == 160000 - 2 * 4800   # host share stays
+        # all three slices (3 x 48.00) shared by busser hours, 6:2
+        assert out.support_payout_cents == {"Bus1": 10800, "Bus2": 3600}
+        assert out.service_pool_cents == 160000 - 3 * 4800   # host covered too
         assert sum(out.payout_cents.values()) == out.pool_cents
 
     def test_an_expo_on_shift_keeps_the_expo_share(self):
         out = compute_event_points_hours(service_charge=2000, shifts=[
             Shift("EvSrv", "EVENT_SERVER", 5),
             Shift("Bus", "BUSSER", 6), Shift("Run", "FOOD_RUNNER", 3)])
-        assert out.support_covered_by == {}
-        assert out.support_payout_cents == {"Bus": 4800, "Run": 4800}
+        assert "EXPO" not in out.support_covered_by
+        assert out.support_payout_cents["Run"] == 4800
 
     def test_no_expo_and_no_busser_keeps_it_with_event_staff(self):
         out = compute_event_points_hours(service_charge=2000, shifts=[
@@ -385,13 +386,25 @@ class TestEventEdgeCases:
         assert out.support_covered_by == {}
         assert sum(out.payout_cents.values()) == out.pool_cents
 
-    def test_the_host_share_is_not_covered_by_bussers(self):
-        """Only the expo slice has a cover rule; a missing host stays as it was."""
+    def test_no_host_on_shift_sends_that_share_to_the_bussers_too(self):
         out = compute_event_points_hours(service_charge=2000, shifts=[
             Shift("EvSrv", "EVENT_SERVER", 5), Shift("Bus", "BUSSER", 6),
-            Shift("Run", "FOOD_RUNNER", 3)])
-        assert out.flags["no_host_worked"] is True
-        assert out.support_group_cents["HOST"] == 0
+            Shift("Run", "FOOD_RUNNER", 3), Shift("Cook", "LINE_COOK", 6)])
+        assert "no_host_worked" not in out.flags
+        assert out.support_covered_by == {"HOST": "BUSSER"}
+        assert out.support_payout_cents == {"Bus": 9600, "Run": 4800}
+        assert sum(out.payout_cents.values()) == out.pool_cents
+
+    def test_bussers_alone_take_all_three_slices(self):
+        """No runner, expo or host: bussers are the whole support team (9%)."""
+        out = compute_event_points_hours(service_charge=2000, shifts=[
+            Shift("EvSrv", "EVENT_SERVER", 5), Shift("Bus", "BUSSER", 6),
+            Shift("Cook", "LINE_COOK", 6)])
+        assert out.support_covered_by == {"EXPO": "BUSSER", "HOST": "BUSSER"}
+        assert out.support_payout_cents == {"Bus": 3 * 4800}
+        assert out.service_pool_cents == 160000 - 3 * 4800
+        assert not any(k.startswith("no_") and k.endswith("_worked")
+                       and k != "no_boh_worked" for k, v in out.flags.items() if v)
 
     def test_cover_can_be_switched_off(self):
         out = compute_event_points_hours(service_charge=2000, support_cover={},
@@ -477,7 +490,7 @@ class TestJobLevelExclusion:
             Shift("EvSrv", "EVENT_SERVER", 5),
             Shift("Jan", "JANITORIAL", 8), Shift("Bus", "BUSSER", 5)])
         assert "Jan" not in ev.payout_cents
-        assert ev.support_payout_cents["Bus"] == 9600   # busser + covered expo
+        assert ev.support_payout_cents["Bus"] == 14400   # busser + covered expo/host
 
 
 class TestCardProcessingFee:

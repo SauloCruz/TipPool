@@ -221,7 +221,7 @@ const POQ_FLAG_TEXT = {
   event_no_expo_worked:
     "No expo, food runner or busser worked: the expo 3% of the event's FOH portion stayed with the event's own staff.",
   event_no_host_worked:
-    "No host worked: their 3% of the event's FOH portion stayed with the event's own staff.",
+    "No host or busser worked: the host 3% of the event's FOH portion stayed with the event's own staff.",
   event_no_event_service_staff:
     "Event money is entered but nobody clocked in on an event job, and no bartender is drafted — the service pool has nobody to pay.",
   event_no_boh_worked:

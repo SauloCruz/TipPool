@@ -100,11 +100,13 @@ DEFAULT_SUPPORT_GROUPS = {
 }
 # When nobody worked a support group's roles that day, its share goes to the
 # roles named here instead, if any of them worked. Owner 2026-12-15: bussers
-# cover expo/food-running on nights without a runner, so they take that 3%
-# too. Only when the cover roles are also empty does the share stay with the
+# are always part of the event support team and cover running AND the door on
+# nights without an expo/food runner or a host, so they take those 3% shares
+# too. Only when the cover roles are also empty does a share stay with the
 # event's service staff (and the event is flagged, as before).
 DEFAULT_SUPPORT_COVER = {
     "EXPO": ("BUSSER",),
+    "HOST": ("BUSSER",),
 }
 
 # A pool-excluded person (manager) may still earn on a shift worked in one of

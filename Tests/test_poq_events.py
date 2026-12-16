@@ -314,12 +314,15 @@ class TestTheAugust17Day:
         srv = by_name(compute(), "EventSrv E")
         assert srv["event_hours"] == 3.67 and srv["hours"] == 0.0
 
-    def test_no_host_on_shift_keeps_that_3_percent_with_the_event_staff(self):
+    def test_no_host_on_shift_sends_that_3_percent_to_the_busser(self):
+        """Owner 2026-12-15: bussers cover the door when no host is on."""
         out = compute()
-        assert out["flags"]["event_no_host_worked"] is True
-        assert out["event"]["support_group_cents"]["HOST"] == 0
-        # 9% would be 1468; only the two staffed groups are taken out
-        assert out["event"]["service_pool_cents"] == 16320 - 490 * 2
+        assert not out["flags"].get("event_no_host_worked")
+        assert out["event"]["support_group_cents"]["HOST"] == 490
+        assert out["event"]["support_covered_by"] == {"HOST": "BUSSER"}
+        # all three 3% slices come out now
+        assert out["event"]["service_pool_cents"] == 16320 - 490 * 3
+        assert by_name(out, "Busser B")["event_cents"] == 490 * 2
 
     def test_the_manager_never_shares_the_event(self):
         out = compute(event_bartender_employee_id=1, event_bartender_hours=2.58)
