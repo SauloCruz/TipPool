@@ -491,7 +491,17 @@ def _pull_values_poq(payments, orders, timecards, emp_by_tmid, settings,
         values["event_card_cents"] = event["card_cents"]
         values["event_start"] = event["window"]["start_at"]
         values["event_end"] = event["window"]["end_at"]
-        if not blocked:
+        # Someone clocked in under the Event Bartender job (created 2026-12-15)
+        # is already in the event pool at bartender points. Drafting a daily
+        # bartender on top would move a second person's hours into the event
+        # — and with exactly one bartender overlapping it happens silently.
+        event_bar_on = any(sides.get(sh["role"]) == "EVENT"
+                           and sh["role"] == "EVENT_BARTENDER"
+                           for sh in labor["shifts"])
+        if not blocked and event_bar_on:
+            values["event_bartender_employee_id"] = None
+            values["event_bartender_hours"] = 0.0
+        elif not blocked:
             picked, candidates = _event_bartender(labor["shifts"], event["window"])
             values["event_bartender_employee_id"] = picked["employee_id"] if picked else None
             values["event_bartender_hours"] = picked["hours"] if picked else 0.0

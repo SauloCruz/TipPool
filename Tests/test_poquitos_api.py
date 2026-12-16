@@ -1553,6 +1553,45 @@ class TestEventFromCharges:
         assert issues["unmatched_service_charge"]["detail"]["cents"] == 48600
 
 
+class TestEventBartenderJob:
+    """Owner 2026-12-15: Square now has an "Event Bartender" job. Whoever
+    clocks in under it is the event's bartender at 1.25 points, and no daily
+    bartender is drafted on top."""
+
+    DAY = "2026-12-12"
+
+    def test_clocked_in_event_bartender_is_not_doubled(self, client, poq, staff):
+        roles = client.get("/api/settings", headers=poq["h"]).json()["poq_job_roles"]
+        client.put("/api/settings", headers=poq["h"], json={
+            "poq_job_roles": {**roles, "Event Bartender": "EVENT_BARTENDER"}})
+        fake = client.app.state.square_client_factory()
+        fake.orders = [
+            {"id": "EV904", "created_by_team_member_id": "TM_BEN", "ticket_name": "904",
+             "created_at": f"{self.DAY}T02:00:00Z", "closed_at": f"{self.DAY}T07:00:00Z",
+             "service_charges": [{"type": "CUSTOM", "name": "Event Service Charge",
+                                  "applied_money": money(88000)}]}]
+        fake.payments = [{"id": "PAY", "order_id": "EV904", "status": "COMPLETED",
+                          "card_details": {}, "total_money": money(537715),
+                          "tip_money": money(0)}]
+        tc = lambda tm, a, b, title: {
+            "team_member_id": tm, "start_at": f"{self.DAY}T{a}:00-08:00",
+            "end_at": f"{self.DAY}T{b}:00-08:00", "wage": {"title": title},
+            "declared_cash_tip_money": money(0)}
+        fake.timecards = [tc("TM_ANA", "17:00", "23:00", "Event Server"),
+                          tc("TM_DEE", "17:00", "23:00", "Event Bartender"),
+                          tc("TM_BEN", "16:00", "23:00", "Bartender"),   # daily bar
+                          tc("TM_CID", "15:00", "22:00", "Line Cook")]
+        body = client.post(f"/api/days/{self.DAY}/pull", headers=poq["h"]).json()
+        ins = body["inputs"]
+        assert ins["event_bartender_employee_id"] is None      # Ben is NOT drafted
+        assert {i["code"] for i in body["square"]["issues"]}.isdisjoint(
+            {"pick_event_bartender", "no_event_bartender"})
+        rows = {p["name"]: p for p in body["computed"]["people"]}
+        assert rows["Ben"]["event_cents"] == 0 and rows["Ben"]["tips_cents"] >= 0
+        # 1.25 vs 1.0 points over equal hours
+        assert rows["Dee"]["event_cents"] > rows["Ana"]["event_cents"]
+
+
 class TestHandTypedEventSurvivesAPull:
     """12/09 was typed in by hand. A later pull finds no event, reports the
     event fields as zero — and must leave the typed figures alone."""
