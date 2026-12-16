@@ -2024,7 +2024,21 @@ async function renderDayPoq(dateArg) {
     // candidates = anyone who clocked in as a bartender today; the event hours
     // move to the event pool and the rest of the shift stays daily, so the
     // bartender earns from both (owner 2026-08-28)
-    const bartenders = shiftRows.filter((r) => r.role === "BARTENDER");
+    // Someone clocked in under the Event Bartender job (2026-12-15) already
+    // covers the event bar at bartender points: say who, and ask nothing.
+    const eventBar = [...new Set(shiftRows.filter((r) => r.role === "EVENT_BARTENDER")
+      .map((r) => r.employee_id))];
+    if (eventBar.length && eventBartender.id == null) {
+      const nm = eventBar.map((id) => (byId[id] || {}).display_name || `#${id}`);
+      barBox.append(el("div", { class: "hint" },
+        `${nm.join(", ")} clocked in as Event Bartender and covers the event bar. `
+        + "No daily bartender's hours move to the event."));
+      return;
+    }
+    // one entry per person: a split shift is still one bartender
+    const seen = new Set();
+    const bartenders = shiftRows.filter((r) => r.role === "BARTENDER"
+      && !seen.has(r.employee_id) && seen.add(r.employee_id));
     if (!bartenders.length) return;
     const sel = el("select", finalized ? { disabled: "" } : {});
     sel.append(el("option", { value: "" }, "— nobody —"));
