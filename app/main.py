@@ -275,6 +275,7 @@ class SettingsPatch(BaseModel):
     # become the event pool instead of the day's auto-gratuity; "" disables
     # detection and events are entered by hand.
     poq_event_logon_tmid: str | None = None
+    poq_event_charge_markers: list[str] | None = None
     # POINTS_HOURS overtime, REPORTING ONLY — mirrors the venue's payroll
     # settings so the period report reconciles; never enters a tip payout
     poq_workweek_start: str | None = None

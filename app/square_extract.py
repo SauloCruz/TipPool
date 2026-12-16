@@ -413,7 +413,8 @@ def extract_auto_gratuity(orders: list[dict], grat_cfg: dict,
 def extract_event_money(orders: list[dict], payments: list[dict],
                         event_tmid: str, tz_name: str,
                         grat_cfg: dict | None = None,
-                        house_names: Iterable[str] = ()) -> dict:
+                        house_names: Iterable[str] = (),
+                        order_ids: Iterable[str] | None = None) -> dict:
     """Private-event money, told apart from the day's ordinary trade by the
     Square logon that rang it.
 
@@ -445,11 +446,16 @@ def extract_event_money(orders: list[dict], payments: list[dict],
     empty = {"event_service_charge_cents": 0, "event_tips_cents": 0,
              "card_cents": 0, "order_ids": [], "window": None, "orders": [],
              "other_charges": []}
-    if not event_tmid:
+    if order_ids is not None:
+        # the caller already knows which tickets are the event (see
+        # event_orders_by_charge) — used when the Event Host pin was forgotten
+        wanted = set(order_ids)
+        ev_orders = [o for o in orders if o.get("id") in wanted]
+    elif not event_tmid:
         return dict(empty)
-
-    ev_orders = [o for o in orders
-                 if o.get("created_by_team_member_id") == event_tmid]
+    else:
+        ev_orders = [o for o in orders
+                     if o.get("created_by_team_member_id") == event_tmid]
     order_ids = [o["id"] for o in ev_orders if o.get("id")]
     if not ev_orders:
         return dict(empty)
@@ -523,6 +529,24 @@ def extract_event_money(orders: list[dict], payments: list[dict],
             "order_ids": order_ids,
             "window": {"start_at": start.isoformat(), "end_at": end.isoformat()},
             "orders": rows, "other_charges": other}
+
+
+def event_orders_by_charge(orders: list[dict], markers: Iterable[str]) -> list[str]:
+    """Order ids carrying a service charge whose name contains a marker.
+
+    Poquitos's fallback for an event rung under a server's own logon instead
+    of the Event Host pin (owner 2026-12-15): the "Event Service Charge" and
+    "Event Administrative Fee" lines only ever appear on event tickets. The
+    caller decides whether to treat them as an event at all — that also needs
+    someone clocked in on an event job, or a small event served from the
+    regular menu would be pulled out of the daily pool."""
+    want = [m.strip().lower() for m in markers or () if m and m.strip()]
+    if not want:
+        return []
+    return [o["id"] for o in orders
+            if o.get("id") and any(
+                any(m in (sc.get("name") or "").lower() for m in want)
+                for sc in o.get("service_charges") or ())]
 
 
 # ---------- timecards ----------

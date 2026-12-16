@@ -32,6 +32,7 @@ from .square_extract import (
     extract_credit_tips,
     extract_event_items,
     extract_event_money,
+    event_orders_by_charge,
     extract_event_tips,
     extract_food_sales,
     extract_lf_timecards,
@@ -77,7 +78,14 @@ DERIVED_FIELDS = frozenset({"foh_role_weights", "net_sales_cents"})
 # particular arrive as a deposit rung weeks earlier, and a pull that silently
 # zeroed a hand-entered event would take real money off real people. Once a
 # pull has run, the ordinary override rule takes over.
-STICKY_IF_MANUAL = frozenset({"event_food_sales_cents", "event_tips_cents"})
+STICKY_IF_MANUAL = frozenset({"event_food_sales_cents", "event_tips_cents",
+                              # Poquitos: a pull with no event now reports the
+                              # event fields as zero (so a stale pulled event is
+                              # cleared), which must not wipe one typed by hand
+                              # — 2026-12-09 was entered manually.
+                              "event_service_charge_cents", "event_card_cents",
+                              "event_bartender_employee_id",
+                              "event_bartender_hours"})
 
 
 def merge_pull_into_inputs(old_inputs: dict, old_square: dict | None,
@@ -395,8 +403,39 @@ def _pull_values_poq(payments, orders, timecards, emp_by_tmid, settings,
     # nothing — which is exactly what happened to 2026-08-17.
     event_tmid = str(settings.get("poq_event_logon_tmid") or "")
     house_names = settings.get("house_service_charges") or []
+    labor = extract_timecards_poq(
+        timecards, emp_by_tmid, venue["timezone"],
+        # unused by this extractor: Poquitos keeps hours as Square reports
+        # them (2dp, nearest) rather than rounding to an increment
+        Decimal("0"),
+        settings_store.poq_job_roles(settings),
+        ignore_tmids=[event_tmid] if event_tmid else [],
+    )
     event = extract_event_money(orders, payments, event_tmid, venue["timezone"],
                                 settings["gratuity_service_charge"], house_names)
+    event_source = "event_host" if event["window"] else None
+
+    # Fallback (owner 2026-12-15): staff forgot the Event Host pin, but the
+    # event's own charges and the event-job clock-ins both say there was one.
+    # BOTH are required — 2026-12-10 carried an event admin fee with nobody on
+    # an event job, and was rightly a regular day.
+    sides = {r: v.get("side") for r, v in (settings.get("poq_roles") or {}).items()}
+    event_shifts = [sh for sh in labor["shifts"] if sides.get(sh["role"]) == "EVENT"]
+    if not event["window"] and event_shifts:
+        marked = event_orders_by_charge(
+            orders, settings.get("poq_event_charge_markers") or [])
+        if marked:
+            event = extract_event_money(orders, payments, "", venue["timezone"],
+                                        settings["gratuity_service_charge"],
+                                        house_names, order_ids=marked)
+            # The ticket is often rung late (12/11's was opened at 20:44, hours
+            # into the event), so its timestamps are no guide to when the event
+            # ran. The event servers' own clock-ins are.
+            starts = [sh["start_at"] for sh in event_shifts if sh.get("start_at")]
+            ends = [sh["end_at"] for sh in event_shifts if sh.get("end_at")]
+            if starts and ends:
+                event["window"] = {"start_at": min(starts), "end_at": max(ends)}
+            event_source = "event_charges"
 
     tips = extract_credit_tips(payments, exclude_order_ids=event["order_ids"])
     grat = extract_auto_gratuity(orders, settings["gratuity_service_charge"],
@@ -412,16 +451,17 @@ def _pull_values_poq(payments, orders, timecards, emp_by_tmid, settings,
         - _amount((o.get("net_amounts") or {}).get("service_charge_money"))
         for o in orders
     )
-    labor = extract_timecards_poq(
-        timecards, emp_by_tmid, venue["timezone"],
-        # unused by this extractor: Poquitos keeps hours as Square reports
-        # them (2dp, nearest) rather than rounding to an increment
-        Decimal("0"),
-        settings_store.poq_job_roles(settings),
-        ignore_tmids=[event_tmid] if event_tmid else [],
-    )
 
-    issues = labor["issues"]
+    # Charges that matched nothing are reported, never silently dropped —
+    # the decisions log has said so since 2026-08-29, but this model only
+    # passed on the labor issues, so 12/11 and 12/12's "Event Service Charge"
+    # ($1,214.80) vanished without a word.
+    issues = labor["issues"] + grat["issues"]
+    if event_source == "event_charges":
+        issues.append({
+            "severity": "warning", "code": "event_from_charges",
+            "detail": [r.get("ticket_name") or r["order_id"] for r in event["orders"]],
+            "blocks": []})
     blocked = {i["code"] for i in issues if i["severity"] == "blocking"}
     values = {
         "credit_tips_cents": tips["credit_tips_cents"],
@@ -435,6 +475,16 @@ def _pull_values_poq(payments, orders, timecards, emp_by_tmid, settings,
             for s in labor["shifts"]
         ]
 
+    if not event["window"]:
+        # Say "no event" explicitly. Leaving the fields out kept whatever an
+        # earlier pull found: a day pulled as an event, then re-pulled after
+        # its Event Server timecards were corrected away, would have paid the
+        # charge from BOTH pools — back in the daily gratuity and still in the
+        # event. Hand-typed events survive (STICKY_IF_MANUAL / override rule).
+        values.update({"event_service_charge_cents": 0, "event_tips_cents": 0,
+                       "event_card_cents": 0, "event_start": None,
+                       "event_end": None, "event_bartender_employee_id": None,
+                       "event_bartender_hours": 0.0})
     if event["window"]:
         values["event_service_charge_cents"] = event["event_service_charge_cents"]
         values["event_tips_cents"] = event["event_tips_cents"]
@@ -481,6 +531,8 @@ def _pull_values_poq(payments, orders, timecards, emp_by_tmid, settings,
             "service_charges": grat["charges"],
             "event_orders": event["orders"],
             "event_other_charges": event["other_charges"],
+            "event_source": event_source,
+            "held_out_charges": grat["held_out"],
             "shifts": labor["shifts"],
             "counts": {"payments": len(payments), "orders": len(orders),
                        "timecards": len(timecards)},

@@ -1449,6 +1449,136 @@ class TestEventPullFromSquare:
         assert sum(p["event_cents"] for p in body["computed"]["people"]) == 20400
 
 
+class TestEventFromCharges:
+    """Owner 2026-12-15: staff forgot the Event Host pin on 12/11 and 12/12,
+    but the tickets carried an "Event Service Charge" and "Event
+    Administrative Fee" and the event servers clocked in under Event Server.
+    Both together mean an event. The fee alone does not (2026-12-10 was a
+    small event off the regular menu, nobody on an event job: a regular day)."""
+
+    DAY = "2026-12-11"
+
+    def _pull(self, client, poq, ana_title="Event Server", extra_charges=()):
+        fake = client.app.state.square_client_factory()
+        client.put("/api/settings", headers=poq["h"], json={
+            "poq_event_logon_tmid": "TM_EVENT",
+            "gratuity_service_charge": {"catalog_object_id": None,
+                                        "name_contains": "gratuity, event service charge"}})
+        fake.orders = [
+            # rung under a SERVER's logon, late in the night
+            {"id": "EV903", "created_by_team_member_id": "TM_BEN",
+             "ticket_name": "903", "created_at": f"{self.DAY}T04:44:00Z",
+             "closed_at": f"{self.DAY}T06:23:00Z",
+             "service_charges": [
+                 {"type": "AUTO_GRATUITY", "name": "Automatic gratuity - Party of 6 or more",
+                  "applied_money": money(0)},
+                 {"type": "CUSTOM", "name": "Event Administrative Fee",
+                  "applied_money": money(3522)},
+                 {"type": "CUSTOM", "name": "Event Service Charge",
+                  "applied_money": money(33480)}, *extra_charges]},
+            {"id": "P202", "created_by_team_member_id": "TM_BEN",
+             "ticket_name": "202", "created_at": f"{self.DAY}T03:49:00Z",
+             "closed_at": f"{self.DAY}T05:00:00Z",
+             "service_charges": [{"type": "AUTO_GRATUITY",
+                                  "name": "Automatic gratuity - Party of 6 or more",
+                                  "applied_money": money(9660)}]},
+        ]
+        fake.payments = [
+            {"id": "PAY903", "order_id": "EV903", "status": "COMPLETED", "card_details": {},
+             "total_money": money(170691), "tip_money": money(0)},
+            {"id": "PAY202", "order_id": "P202", "status": "COMPLETED", "card_details": {},
+             "total_money": money(64075), "tip_money": money(0)},
+        ]
+        tc = lambda tm, a, b, title: {
+            "team_member_id": tm, "start_at": f"{self.DAY}T{a}:00-08:00",
+            "end_at": f"{self.DAY}T{b}:00-08:00", "wage": {"title": title},
+            "declared_cash_tip_money": money(0)}
+        fake.timecards = [tc("TM_ANA", "16:00", "21:24", ana_title),
+                          tc("TM_BEN", "16:00", "22:00", "Server"),
+                          tc("TM_DEE", "16:30", "22:00", "Busser"),
+                          tc("TM_CID", "15:00", "22:00", "Line Cook")]
+        return client.post(f"/api/days/{self.DAY}/pull", headers=poq["h"]).json()
+
+    def test_marked_ticket_becomes_the_event_pool(self, client, poq, staff):
+        ins = self._pull(client, poq)["inputs"]
+        assert ins["event_service_charge_cents"] == 33480
+        assert ins["auto_gratuity_cents"] == 9660        # the party of 6 only
+        assert ins["event_card_cents"] == 33480          # paid by card: fee applies
+
+    def test_admin_fee_stays_out_of_every_pool(self, client, poq, staff):
+        body = self._pull(client, poq)
+        assert sum(p["event_cents"] for p in body["computed"]["people"]) \
+            + sum(p["gratuity_cents"] for p in body["computed"]["people"]) \
+            < 33480 + 9660 + 3522
+
+    def test_window_is_the_event_servers_shifts_not_the_ticket(self, client, poq, staff):
+        ins = self._pull(client, poq)["inputs"]
+        # ticket opened 20:44 local; the event server clocked in at 16:00
+        assert ins["event_start"].startswith(f"{self.DAY}T16:00") \
+            or ins["event_start"].startswith(f"{self.DAY}T00:00")
+
+    def test_the_manager_is_told_how_it_was_found(self, client, poq, staff):
+        codes = {i["code"] for i in self._pull(client, poq)["square"]["issues"]}
+        assert "event_from_charges" in codes
+
+    def test_no_event_job_means_a_regular_day(self, client, poq, staff):
+        """2026-12-10's ruling: the fee alone is not an event. Pulled straight
+        after an event pull of the same day, so this also proves a corrected
+        timecard clears the stale event instead of paying it twice."""
+        self._pull(client, poq)
+        ins = self._pull(client, poq, ana_title="Server")["inputs"]
+        assert ins["event_service_charge_cents"] == 0
+        assert ins["auto_gratuity_cents"] == 9660 + 33480   # pooled as gratuity
+
+    def test_an_unknown_charge_is_reported_not_dropped(self, client, poq, staff):
+        body = self._pull(client, poq, extra_charges=[
+            {"type": "CUSTOM", "name": "Catering Service Charge",
+             "applied_money": money(15200)}])
+        issues = {i["code"]: i for i in body["square"]["issues"]}
+        # the catering charge sits on the event ticket, so the EVENT extractor
+        # is the one that holds it out
+        assert "event_non_gratuity_charge" in issues
+        assert "Catering Service Charge" in " ".join(issues["event_non_gratuity_charge"]["detail"])
+
+    def test_an_unknown_daily_charge_is_reported_not_dropped(self, client, poq, staff):
+        fake = client.app.state.square_client_factory()
+        self._pull(client, poq)
+        fake.orders.append(
+            {"id": "CAT", "created_by_team_member_id": "TM_BEN", "ticket_name": "801",
+             "created_at": f"{self.DAY}T01:00:00Z", "closed_at": f"{self.DAY}T01:30:00Z",
+             "service_charges": [{"type": "CUSTOM", "name": "Catering Service Charge",
+                                  "applied_money": money(48600)}]})
+        body = client.post(f"/api/days/{self.DAY}/pull", headers=poq["h"]).json()
+        issues = {i["code"]: i for i in body["square"]["issues"]}
+        assert issues["unmatched_service_charge"]["detail"]["cents"] == 48600
+
+
+class TestHandTypedEventSurvivesAPull:
+    """12/09 was typed in by hand. A later pull finds no event, reports the
+    event fields as zero — and must leave the typed figures alone."""
+
+    DAY = "2026-12-20"
+
+    def test_typed_event_is_kept(self, client, poq, staff):
+        fake = client.app.state.square_client_factory()
+        fake.orders, fake.payments = [], []
+        fake.timecards = [{"team_member_id": "TM_ANA",
+                           "start_at": f"{self.DAY}T17:00:00-08:00",
+                           "end_at": f"{self.DAY}T22:00:00-08:00",
+                           "wage": {"title": "Event Server"},
+                           "declared_cash_tip_money": money(0)}]
+        client.put(f"/api/days/{self.DAY}", headers=poq["h"], json={
+            "credit_tips_cents": 0, "event_service_charge_cents": 106020,
+            "event_card_cents": 106020,
+            "shifts": [{"employee_id": staff["Ana"], "role": "EVENT_SERVER", "hours": 5}]})
+        ins = client.post(f"/api/days/{self.DAY}/pull", headers=poq["h"]).json()["inputs"]
+        assert ins["event_service_charge_cents"] == 106020
+        assert ins["event_card_cents"] == 106020
+        # and a second pull still leaves it (now an ordinary override)
+        ins = client.post(f"/api/days/{self.DAY}/pull", headers=poq["h"]).json()["inputs"]
+        assert ins["event_service_charge_cents"] == 106020
+
+
 class TestFlagReview:
     """A flag asks for a decision, it does not mean the day is wrong. Once a
     manager has looked at it the day should stop nagging on the period screen

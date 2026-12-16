@@ -159,6 +159,14 @@ DEFAULTS = {
     # entered by hand. The account is a till, not a person: its timecards are
     # ignored so its clocked hours never take a share.
     "poq_event_logon_tmid": "",
+    # Fallback event detection (owner 2026-12-15). When the Event Host pin
+    # rang nothing but someone clocked in on an event job, any ticket carrying
+    # a service charge whose name contains one of these is the event. Staff
+    # forget to switch to the Event Host logon; the event's own charges do
+    # not lie. The event-job condition is what keeps a small event served
+    # from the regular menu (2026-12-10: admin fee, no event servers) a
+    # regular day.
+    "poq_event_charge_markers": ["event service charge", "event administrative fee"],
     # Overtime, for REPORTING only — it never touches a tip payout. Mirrors
     # the venue's Square labor settings so the period report reconciles
     # against Square's own regular/overtime/paid figures. Verified against

@@ -200,6 +200,8 @@ const ISSUE_TEXT = {
     `Held out of the event pool, as policy says: ${d.join(", ")}. That is the house's charge — the administrative fee belongs to the manager who organised the event, not the staff pool. Nothing to do.`,
   event_non_gratuity_charge: (d) =>
     `The event ticket carries ${d.length > 1 ? "charges" : "a charge"} that ${d.length > 1 ? "are" : "is"} not gratuity (${d.join(", ")}). Held OUT of the event pool — the 3% administrative fee is the organising manager's and never touches staff. Check it is not a staff charge under an unexpected name.`,
+  event_from_charges: (d) =>
+    `Event found from its charges, not the Event Host logon: ticket${d.length > 1 ? "s" : ""} ${d.join(", ")} carr${d.length > 1 ? "y" : "ies"} an event service charge or admin fee and someone clocked in on an event job, so ${d.length > 1 ? "they are" : "it is"} the event pool. Its time window is the event servers' shifts. Ring events under Event Host and this note goes away.`,
   no_event_bartender: () =>
     "An event ran but no bartender's shift overlapped it — check the event times if a bartender should share the event pool.",
 };
@@ -3703,13 +3705,30 @@ async function renderSettings() {
           toast("Event logon saved");
         } catch (e) { toast(e.message, true); }
       });
+      const markInput = el("input", {
+        value: (s.poq_event_charge_markers || []).join(", ") });
+      const markSave = el("button", { class: "small" }, "Save");
+      markSave.addEventListener("click", async () => {
+        const names = markInput.value.split(",").map((x) => x.trim()).filter(Boolean);
+        try {
+          await api("/api/settings", { method: "PUT",
+            body: { poq_event_charge_markers: names } });
+          toast("Saved");
+        } catch (e) { toast(e.message, true); }
+      });
       view.append(el("div", { class: "card" }, el("h2", {}, "Private event logon"),
         el("div", { class: "row" },
           el("span", { class: "hint", style: "flex:1" },
             "The Square account events are rung under. Its orders become the "
             + "event pool instead of the day's auto-gratuity, and its own "
             + "timecards are ignored — a shared pin is a till, not a person."),
-          sel)));
+          sel),
+        el("label", { style: "margin-top:10px" },
+          "If nothing was rung under it, treat as the event any ticket with a charge named (comma separated)"),
+        el("div", { class: "row" }, markInput, markSave),
+        el("div", { class: "hint" },
+          "Only when someone also clocked in on an event job — a ticket with "
+          + "an event fee and nobody on an event job stays a regular day.")));
     })();
 
     /* overtime is REPORTING ONLY — it never moves a tip payout. These two
